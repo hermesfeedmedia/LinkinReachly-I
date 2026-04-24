@@ -11,6 +11,7 @@ import type {
   JobFitReport
 } from './profile-db'
 import { calculateRecencyWeight, recommendationFromScore } from './profile-db'
+import { textMatchesDomain } from './resume-parser'
 
 // ── Public types ──────────────────────────────────────────────────────────
 
@@ -193,7 +194,11 @@ function scoreSkillMatch(profile: UserProfile, job: JobPosting): { score: number
 }
 
 function scoreDomainMatch(profile: UserProfile, job: JobPosting): number {
-  const jobText = [job.title, job.company, job.description || ''].join(' ').toLowerCase()
+  // Keep original casing — textMatchesDomain runs case-insensitive regexes from
+  // DOMAIN_RULES, and flattening to lowercase would break patterns that rely on
+  // word boundaries (e.g. \bVC\b would still match, but we want to stay faithful
+  // to the extraction pipeline which also runs on untransformed text).
+  const jobText = [job.title, job.company, job.description || ''].join(' ')
 
   // Collect all domains from profile, weighted by recency
   const domainWeights = new Map<string, number>()
@@ -208,7 +213,13 @@ function scoreDomainMatch(profile: UserProfile, job: JobPosting): number {
 
   let bestMatch = 0
   for (const [domain, weight] of domainWeights) {
-    if (jobText.includes(domain.toLowerCase())) {
+    // Use the same DOMAIN_RULES regexes that populated entry.domain in the
+    // first place, instead of a naive substring check. The substring form
+    // produced false negatives for tokens with underscores (`venture_capital`
+    // never appears verbatim in a JD that says "venture capital") and false
+    // positives for short tokens like `AI` whose lowercased form `ai` matches
+    // inside common words ("email", "available", "maintain", …).
+    if (textMatchesDomain(jobText, domain)) {
       bestMatch = Math.max(bestMatch, weight * 100)
     }
   }
@@ -370,6 +381,23 @@ export function scoreJobFitHeuristic(
     strengths,
     gaps,
     recommendation: recommendationFromScore(overall)
+  }
+}
+
+/**
+ * Batch-score multiple jobs and return them sorted by fit (descending).
+ */
+export function rankJobsByFit(
+  profile: UserProfile,
+  jobs: JobPosting[]
+): Array<JobPosting & { heuristicScore: HeuristicScoreResult }> {
+  return jobs
+    .map(job => ({
+      ...job,
+      heuristicScore: scoreJobFitHeuristic(profile, job)
+    }))
+    .sort((a, b) => b.heuristicScore.overall - a.heuristicScore.overall)
+}
   }
 }
 

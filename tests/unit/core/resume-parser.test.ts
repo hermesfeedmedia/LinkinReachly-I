@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseResumeMarkdown } from '@core/resume-parser'
+import { parseResumeMarkdown, textMatchesDomain } from '@core/resume-parser'
 
 // The parser expects: HR separator between header and body,
 // **Bold** company lines, *Italic* role | date lines,
@@ -192,3 +192,36 @@ linkedin.com/in/janedoe
     expect(profile.linkedinUrl).toContain('linkedin.com/in/janedoe')
   })
 })
+
+describe('textMatchesDomain', () => {
+  it('matches underscored tokens against their natural spaced form', () => {
+    expect(textMatchesDomain('evaluating venture capital opportunities', 'venture_capital')).toBe(true)
+    expect(textMatchesDomain('Senior Associate, VC portfolio coverage', 'venture_capital')).toBe(true)
+    expect(textMatchesDomain('Series A investing in seed stage companies', 'venture_capital')).toBe(true)
+  })
+
+  it('matches other single-word domain tokens', () => {
+    expect(textMatchesDomain('hospital patient care', 'healthcare')).toBe(true)
+    expect(textMatchesDomain('biotech and FDA approvals', 'biotech')).toBe(true)
+    expect(textMatchesDomain('enterprise SaaS platform for B2B', 'enterprise')).toBe(true)
+  })
+
+  it('matches the AI domain only on real word boundaries / keywords', () => {
+    expect(textMatchesDomain('AI Engineer working on LLMs', 'AI')).toBe(true)
+    expect(textMatchesDomain('machine learning and NLP pipelines', 'AI')).toBe(true)
+  })
+
+  it('does not false-match `AI` against substrings of unrelated words', () => {
+    // 'email', 'available', 'maintain', 'train' all contain 'ai' as a substring.
+    // The old naive includes-check lit these up; the regex-based helper does not.
+    expect(textMatchesDomain('Please email your availability to maintain the schedule', 'AI')).toBe(false)
+    expect(textMatchesDomain('We train new hires on plumbing and HVAC systems', 'AI')).toBe(false)
+  })
+
+  it('returns false for unknown domains and empty inputs', () => {
+    expect(textMatchesDomain('some text', 'unknown_domain')).toBe(false)
+    expect(textMatchesDomain('', 'AI')).toBe(false)
+    expect(textMatchesDomain('text', '')).toBe(false)
+  })
+})
+

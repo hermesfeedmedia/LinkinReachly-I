@@ -501,6 +501,26 @@ export function classifyDomains(
   return Array.from(domains)
 }
 
+/**
+ * Test whether a free-form text (job title, company name, JD body, …) matches
+ * the domain token produced by `classifyDomains`.
+ *
+ * Domain tokens are internal identifiers like `venture_capital` or `AI`, not
+ * surface forms. A naive `text.includes(domain)` check gives both false
+ * negatives (`venture_capital` never appears verbatim in real copy) and
+ * false positives (`AI` lowercased to `'ai'` matches inside "email",
+ * "available", "maintain", etc.). Callers that need to reason about
+ * "does this text look like it's about $domain?" should delegate here so
+ * the detection logic stays consistent with how the domain was extracted
+ * in the first place.
+ */
+export function textMatchesDomain(text: string, domain: string): boolean {
+  if (!text || !domain) return false
+  const rule = DOMAIN_RULES.find(r => r.domain === domain)
+  if (!rule) return false
+  return rule.patterns.some(pattern => pattern.test(text))
+}
+
 export function classifyExperienceType(role: string): string {
   for (const mapping of EXPERIENCE_TYPE_MAP) {
     if (mapping.pattern.test(role)) return mapping.type

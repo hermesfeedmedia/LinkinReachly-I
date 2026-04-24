@@ -180,6 +180,99 @@ describe('scoreJobFitHeuristic', () => {
   })
 })
 
+
+describe('scoreDomainMatch (domain-token to job-text matching)', () => {
+  // Regression coverage for a bug in scoreDomainMatch that did
+  //   jobText.toLowerCase().includes(domain.toLowerCase())
+  // where `domain` is an INTERNAL token (from DOMAIN_RULES in resume-parser).
+  // That naive substring check produced both false negatives (underscored
+  // tokens like `venture_capital` never appear verbatim in real JDs) and
+  // false positives (`AI` lowercases to `'ai'`, which is a substring of
+  // many common words like "email", "available", "maintain").
+
+  function makeSingleDomainProfile(domain: string, overrides: Partial<UserProfile['entries'][number]> = {}): UserProfile {
+    return makeProfile({
+      entries: [
+        {
+          id: 'only',
+          type: 'experience',
+          role: 'Investor',
+          company: 'Acme',
+          location: 'NY',
+          startDate: 'Jan 2024',
+          endDate: 'Present',
+          durationMonths: 12,
+          skills: ['strategy'],
+          metrics: [],
+          domain: [domain],
+          experienceType: 'other',
+          bullets: ['Worked on things unrelated to the target JD'],
+          recencyWeight: 1.0,
+          ...overrides,
+        },
+      ],
+    })
+  }
+
+  it('matches the `venture_capital` domain against JDs written as "venture capital"', () => {
+    const vcProfile = makeSingleDomainProfile('venture_capital', {
+      role: 'Senior Associate',
+      company: 'Seed Partners',
+      skills: ['due diligence', 'investing'],
+      bullets: ['Sourced and led seed stage investments'],
+    })
+    const vcJob = makeJob({
+      title: 'Senior Associate',
+      company: 'Sequoia',
+      description: 'Sourcing and evaluating venture capital opportunities at Series A.',
+      requirements: ['venture capital experience'],
+    })
+    const result = scoreJobFitHeuristic(vcProfile, vcJob)
+    // Previously this dimension collapsed to 0 for VC candidates applying to
+    // VC roles because `jobText.includes('venture_capital')` never matches a
+    // real job description.
+    expect(result.dimensions.domainMatch).toBeGreaterThanOrEqual(80)
+  })
+
+  it('does not false-match the `AI` domain when the JD only contains "ai" as a substring of other words', () => {
+    const aiProfile = makeSingleDomainProfile('AI', {
+      role: 'ML Engineer',
+      company: 'AiCo',
+      skills: ['Python', 'transformers'],
+      bullets: ['Fine-tuned transformer models for production inference'],
+      experienceType: 'engineer',
+    })
+    // Deliberately contains "email", "availability", "maintain" — all carry
+    // the substring "ai" but none are about AI/ML. The naive substring check
+    // lit up this dimension at ~100; the fix should keep it low.
+    const plumbingJob = makeJob({
+      title: 'Senior Plumber',
+      company: 'Pipes Co',
+      description: 'Please email your availability. You will maintain residential pipe systems.',
+      requirements: [],
+    })
+    const result = scoreJobFitHeuristic(aiProfile, plumbingJob)
+    expect(result.dimensions.domainMatch).toBeLessThan(40)
+  })
+
+  it('still matches the `AI` domain against a genuine AI JD', () => {
+    const aiProfile = makeSingleDomainProfile('AI', {
+      role: 'ML Engineer',
+      skills: ['Python'],
+      bullets: ['Shipped ML models'],
+      experienceType: 'engineer',
+    })
+    const aiJob = makeJob({
+      title: 'AI Engineer',
+      company: 'OpenCo',
+      description: 'Work on LLM training pipelines and deep learning infrastructure.',
+      requirements: [],
+    })
+    const result = scoreJobFitHeuristic(aiProfile, aiJob)
+    expect(result.dimensions.domainMatch).toBeGreaterThanOrEqual(80)
+  })
+})
+
 describe('rankJobsByFit', () => {
   const profile = makeProfile()
 
